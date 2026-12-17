@@ -1,0 +1,41 @@
+# Fixed project name: without it Compose uses the folder name, and a second checkout of this repo
+# then fails with 'container name "/chess-predictor" is already in use' instead of replacing the container.
+name: chess-predictor
+
+services:
+  app:
+    build: .
+    container_name: chess-predictor
+    restart: unless-stopped
+
+    env_file:
+      - .env.production
+    ports:
+      - "${APP_PORT}:${APP_PORT}"
+    expose:
+      - "${APP_PORT}"
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:${APP_PORT}/api/v1/health || exit 1"]
+      interval: 120s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${APP_NAME}.rule=Host(`${APP_DOMAIN}`)"
+      - "traefik.http.routers.${APP_NAME}.entrypoints=websecure"
+      - "traefik.http.routers.${APP_NAME}.tls.certresolver=cloudflare"
+      - "traefik.http.services.${APP_NAME}.loadbalancer.server.port=${APP_PORT}"
+      - "traefik.http.services.${APP_NAME}.loadbalancer.server.scheme=http"
+      # Only the forwarded-proto hint; nothing here serves WebSockets.
+      - "traefik.http.routers.${APP_NAME}.middlewares=${APP_NAME}-forwarded-proto"
+      - "traefik.http.middlewares.${APP_NAME}-forwarded-proto.headers.customrequestheaders.X-Forwarded-Proto=https"
+
+    networks:
+      - shared-net
+
+networks:
+  shared-net:
+    external: true

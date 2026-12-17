@@ -1,0 +1,11 @@
+# deps
+node_modules/
+/generated/prisma
+
+# env (templates with real values never go to git)
+.env
+.env.*
+
+.deployed
+.claude
+deployed
