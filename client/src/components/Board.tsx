@@ -1,6 +1,6 @@
 import type { Chess, Square } from "chess.js";
 import { Piece } from "@/components/Piece";
-import type { Rank, Suggestion } from "../engine/suggestions";
+import type { MoveClassId, Suggestion } from "../engine/suggestions";
 
 const FILES = "abcdefgh";
 
@@ -14,8 +14,8 @@ interface Props {
   animate: boolean;
   onSquare: (sq: Square) => void;
   suggestions?: Suggestion[];
-  /** Option being hovered in the side panel; other arrows are dimmed. */
-  activeRank?: Rank | null;
+  /** Suggestion being hovered in the side panel; other arrows are dimmed. */
+  activeKind?: MoveClassId | null;
   /** Black at the bottom instead of White. Display only: the position is never touched. */
   flipped?: boolean;
 }
@@ -41,23 +41,23 @@ function Arrow({ s, slot, dim, flipped }: { s: Suggestion; slot: number; dim: bo
     `${tip.x - ux * head + px * head * 0.55},${tip.y - uy * head + py * head * 0.55}`,
     `${tip.x - ux * head - px * head * 0.55},${tip.y - uy * head - py * head * 0.55}`,
   ].join(" ");
-  const col = s.tier.color;
-  const label = `${Math.round(s.pct)}%`;
+  const col = s.kind.color;
+  const label = s.kind.symbol;
   // Badge: top-left of the source square; several moves from one piece stack downward.
   const c0 = corner(s.from, flipped);
   const tl = { x: c0.x, y: c0.y + slot * 0.3 };
   return (
-    <g data-rank={s.rank} data-tier={s.tier.id} className={`arrow${dim ? " dim" : ""}`}>
+    <g data-kind={s.kind.id} className={`arrow${dim ? " dim" : ""}`}>
       <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={col} strokeWidth={0.14} strokeLinecap="round" />
       <polygon points={pts} fill={col} />
       <rect x={tl.x + 0.03} y={tl.y + 0.03} width={0.52} height={0.26} rx={0.08} fill={col} stroke="#fff" strokeWidth={0.025} />
-      <text x={tl.x + 0.29} y={tl.y + 0.17} fill={s.tier.textColor} fontSize={0.19} fontWeight={700}
+      <text x={tl.x + 0.29} y={tl.y + 0.17} fill={s.kind.textColor} fontSize={0.19} fontWeight={700}
         textAnchor="middle" dominantBaseline="central" fontFamily="system-ui, sans-serif">{label}</text>
     </g>
   );
 }
 
-export function Board({ game, selected, targets, lastMove, moveKey, animate, onSquare, suggestions = [], activeRank, flipped = false }: Props) {
+export function Board({ game, selected, targets, lastMove, moveKey, animate, onSquare, suggestions = [], activeKind, flipped = false }: Props) {
   const board = game.board();
   const turn = game.turn();
   const checkSq = game.inCheck()
@@ -125,11 +125,11 @@ export function Board({ game, selected, targets, lastMove, moveKey, animate, onS
         <svg className="arrows" viewBox="0 0 8 8" aria-label="Suggested moves">
           {suggestions.map((sg, i) => (
             <Arrow
-              key={sg.rank}
+              key={sg.kind.id}
               s={sg}
               flipped={flipped}
               slot={suggestions.slice(0, i).filter((o) => o.from === sg.from).length}
-              dim={!!activeRank && activeRank !== sg.rank}
+              dim={!!activeKind && activeKind !== sg.kind.id}
             />
           ))}
         </svg>
