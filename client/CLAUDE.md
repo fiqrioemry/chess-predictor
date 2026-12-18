@@ -57,6 +57,8 @@ clsx + tailwind-merge
 
 Styling is plain CSS with the variables at the top of `src/index.css`. Do not mix in a second styling system without being asked.
 
+The look follows chess.com's dark theme: surfaces `--bg*`, green `--green` buttons with a bottom "lip" shadow, board squares `--light` / `--dark`. The board sits in a `container-type: inline-size` wrapper (`.board-wrap`), so board-internal sizes (pieces, coordinates, highlights) use `cqw` and scale with `--board`, which `.board-page` derives from the window height and width. Pieces are Unicode glyphs coloured in CSS (`Piece.tsx`); chess.com's own piece art is proprietary, so swap in an SVG set there if one is licensed.
+
 Do NOT use Next.js in this frontend version. Keep the code modular so it can be migrated later.
 
 ---
@@ -156,7 +158,8 @@ Route guards: `ProtectedRoute` (signed in), `PublicRoute` (signed out only, retu
 
 /src/
   assets/
-  components/        Board.tsx; shared, presentational pieces
+  components/        Board.tsx and the other presentational pieces: Piece, PlayerBar, EvalBar, MoveList,
+                     PromotionPicker, GameOverDialog, Icon (inline SVG set), AppLayout (signed-in shell + side nav)
   constants/         auth.constant.ts, permission.constant.ts, route.constant.ts
   engine/            stockfish.ts, prediction.ts, suggestions.ts (no React imports)
   features/
@@ -171,6 +174,7 @@ Route guards: `ProtectedRoute` (signed in), `PublicRoute` (signed out only, retu
   schemas/           auth.schema.ts (zod)
   stores/            auth.store.ts
   types/             response.type.ts
+  utils/             material.ts (captured pieces / material lead for the player bars, display only)
   App.tsx            providers + route table
   main.tsx
   index.css
@@ -186,7 +190,6 @@ Add these only when the feature that needs them lands:
   hooks/             usePermission.ts, useDebounce.ts ...
   pages/             NotFoundPage.tsx (today unknown paths redirect to /)
   stores/            ui.store.ts
-  utils/
 ```
 
 Keep `src/engine/` free of React and DOM-UI code: `scripts/verify.mjs` exercises it headless.
@@ -373,3 +376,4 @@ When implementing:
 7. Use permission keys consistently.
 8. Create reusable components when patterns repeat.
 9. Update this file when you change the stack, structure or env variables.
+10. Add an entry to `CHANGELOG.md` in this folder for every change (format in its header: `Update ke-N`, the `git commit -m"..."` message, then bullets). Number entries in order.

@@ -381,3 +381,4 @@ When implementing:
 6. Keep code TypeScript-safe.
 7. Do not invent new domain concepts unless necessary.
 8. Update this file when you change the architecture, endpoints or env variables.
+9. Add an entry to `CHANGELOG.md` in this folder for every change (format in its header: `Update ke-N`, the `git commit -m"..."` message, then bullets). Number entries in order.

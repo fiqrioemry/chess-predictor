@@ -1,9 +1,16 @@
 import { Chess, type Square } from "chess.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Board } from "@/components/Board";
+import { EvalBar } from "@/components/EvalBar";
+import { GameOverDialog } from "@/components/GameOverDialog";
+import { Icon } from "@/components/Icon";
+import { MoveList } from "@/components/MoveList";
+import { PlayerBar } from "@/components/PlayerBar";
+import { PromotionPicker } from "@/components/PromotionPicker";
 import { predict, type Prediction } from "@/engine/prediction";
 import { StockfishEngine, type AnalysisUpdate } from "@/engine/stockfish";
 import { OPTION_COUNT, pickSuggestions, type Rank } from "@/engine/suggestions";
+import { material } from "@/utils/material";
 
 const DEPTH = 14;
 const MOVETIME_MS = 2500;
@@ -11,7 +18,6 @@ const MOVETIME_MS = 2500;
 const MIN_SUGGESTION_DEPTH = 8;
 
 type EngineState = "loading" | "ready" | "error";
-const GLYPH_PROMO = { w: { q: "♕", r: "♖", b: "♗", n: "♘" }, b: { q: "♛", r: "♜", b: "♝", n: "♞" } };
 
 function gameOverPrediction(g: Chess): Prediction | null {
   if (g.isCheckmate()) {
@@ -31,6 +37,14 @@ function statusText(g: Chess) {
   return `${g.turn() === "w" ? "White" : "Black"} to move${g.inCheck() ? " — check" : ""}`;
 }
 
+function resultOf(g: Chess): { title: string; reason: string } {
+  if (g.isCheckmate()) return { title: `${g.turn() === "w" ? "Black" : "White"} Won`, reason: "by checkmate" };
+  if (g.isStalemate()) return { title: "Draw", reason: "by stalemate" };
+  if (g.isInsufficientMaterial()) return { title: "Draw", reason: "by insufficient material" };
+  if (g.isThreefoldRepetition()) return { title: "Draw", reason: "by repetition" };
+  return { title: "Draw", reason: "by the 50-move rule" };
+}
+
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 export default function BoardPage() {
@@ -43,6 +57,7 @@ export default function BoardPage() {
   const [animate, setAnimate] = useState(false);
   const [hoverRank, setHoverRank] = useState<Rank | null>(null);
   const [flipped, setFlipped] = useState(false);
+  const [resultClosed, setResultClosed] = useState(false);
   const [engineState, setEngineState] = useState<EngineState>("loading");
   const [rawUpdate, setUpdate] = useState<AnalysisUpdate | null>(null);
   const engineRef = useRef<StockfishEngine | null>(null);
@@ -91,7 +106,7 @@ export default function BoardPage() {
   };
 
   const changed = (withAnimation: boolean) => {
-    setAnimate(withAnimation); setSelected(null); setPromo(null); setUpdate(null); setHoverRank(null);
+    setAnimate(withAnimation); setSelected(null); setPromo(null); setUpdate(null); setHoverRank(null); setResultClosed(false);
     setVersion((v) => v + 1);
   };
 
@@ -122,11 +137,42 @@ export default function BoardPage() {
   const bars: [string, number, string][] = prediction
     ? [["w", prediction.white, "White"], ["d", prediction.draw, "Draw"], ["b", prediction.black, "Black"]]
     : [];
-  const headline = !prediction ? null : prediction.label === "Draw" ? "Likely a draw" : `${prediction.label} is favoured`;
+  const headline = !prediction
+    ? null
+    : over
+      ? prediction.label === "Draw" ? "Game drawn" : `${prediction.label} wins`
+      : prediction.label === "Draw" ? "Likely a draw" : `${prediction.label} is favoured`;
+
+  const mat = material(game);
+  const sans = history.map((m) => m.san);
+  const status = statusText(game);
+  const result = over ? resultOf(game) : null;
+  const newGame = () => { game.reset(); changed(false); };
+  const undo = () => { if (game.undo()) changed(false); };
+  const bar = (color: "w" | "b") => (
+    <PlayerBar
+      color={color}
+      name={color === "w" ? "White" : "Black"}
+      captured={mat.captured[color]}
+      lead={color === "w" ? mat.diff : -mat.diff}
+      active={!over && turn === color}
+    />
+  );
 
   return (
-    <main className="app">
-      <section className="board-col">
+    <main className="board-page">
+      <section className="stage">
+        <div className="stage-top">{bar(flipped ? "w" : "b")}</div>
+
+        <div className="stage-eval">
+          <EvalBar
+            white={prediction ? prediction.white + prediction.draw / 2 : 0.5}
+            cp={prediction?.whiteCp}
+            flipped={flipped}
+            pending={analysing}
+          />
+        </div>
+
         <div className="board-wrap">
           <Board
             game={game} selected={selected} targets={targets} lastMove={last}
@@ -134,80 +180,105 @@ export default function BoardPage() {
             suggestions={suggestions} activeRank={hoverRank} flipped={flipped}
           />
           {promo && (
-            <div className="promo" role="dialog" aria-label="Choose promotion piece">
-              <div className="promo-card">
-                {(["q", "r", "b", "n"] as const).map((p) => (
-                  <button key={p} aria-label={p.toUpperCase()} onClick={() => tryMove(promo.from, promo.to, p)}>
-                    {GLYPH_PROMO[turn][p]}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <PromotionPicker
+              color={turn}
+              to={promo.to}
+              flipped={flipped}
+              onPick={(p) => tryMove(promo.from, promo.to, p)}
+              onCancel={() => setPromo(null)}
+            />
+          )}
+          {result && !resultClosed && (
+            <GameOverDialog
+              title={result.title}
+              reason={result.reason}
+              onNewGame={newGame}
+              onUndo={undo}
+              onClose={() => setResultClosed(true)}
+            />
           )}
         </div>
-        <div className="toolbar">
-          <div className={`turn ${over ? "over" : ""}`}>
-            {!over && <i className={`chip ${turn}`} />}
-            <strong>{statusText(game)}</strong>
-          </div>
-          <div className="actions">
-            <button className="btn" onClick={() => setFlipped((f) => !f)} aria-pressed={flipped} title={`${flipped ? "White" : "Black"} at the bottom`}>⇅ Flip</button>
-            <button className="btn" onClick={() => { if (game.undo()) changed(false); }} disabled={!history.length}>↶ Undo</button>
-            <button className="btn primary" onClick={() => { game.reset(); changed(false); }}>New game</button>
-          </div>
-        </div>
+
+        <div className="stage-bottom">{bar(flipped ? "b" : "w")}</div>
       </section>
 
       <aside className="panel">
-        <header>
+        <header className="panel-head">
           <h1>Prediction</h1>
           <span className={`pill ${engineState === "error" ? "err" : analysing || engineState === "loading" ? "busy" : ""}`}>
             {engineState === "error" ? "Engine failed to load" : engineState === "loading" ? "Loading engine…" : analysing ? "Analysing…" : over ? "Game over" : "Ready"}
           </span>
         </header>
 
-        {prediction ? (
-          <>
-            <p className="headline">{headline}</p>
-            <div className="stack" role="img" aria-label={bars.map(([, v, n]) => `${n} ${pct(v)}`).join(", ")}>
-              {bars.map(([k, v]) => <div key={k} className={`seg ${k}`} style={{ flexGrow: v }} />)}
-            </div>
-            <div className="legend">
-              {bars.map(([k, v, name]) => (
-                <span key={k}><i className={`dot ${k}`} />{name} <b>{pct(v)}</b></span>
-              ))}
-            </div>
-          </>
-        ) : (
-          <div className="skeleton" aria-hidden><div /><div /></div>
-        )}
+        <section className="panel-block outcome">
+          <p className={`status ${over ? "over" : ""}`}>{status}</p>
+          {prediction ? (
+            <>
+              <p className="headline">{headline}</p>
+              <div className="stack" role="img" aria-label={bars.map(([, v, n]) => `${n} ${pct(v)}`).join(", ")}>
+                {bars.map(([k, v]) => <div key={k} className={`seg ${k}`} style={{ flexGrow: v }} />)}
+              </div>
+              <div className="legend">
+                {bars.map(([k, v, name]) => (
+                  <span key={k}><i className={`dot ${k}`} />{name} <b>{pct(v)}</b></span>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="skeleton" aria-hidden><div /><div /></div>
+          )}
+        </section>
 
-        <h2>Suggested moves</h2>
-        <ul className="tiers">
-          {Array.from({ length: OPTION_COUNT }, (_, i) => {
-            const sg = suggestions.find((x) => x.rank === i + 1);
-            const playable = !!sg && !over;
-            return (
-              <li key={i}>
-                <button
-                  className="tier"
-                  disabled={!playable}
-                  onMouseEnter={() => sg && setHoverRank(sg.rank)}
-                  onMouseLeave={() => setHoverRank(null)}
-                  onFocus={() => sg && setHoverRank(sg.rank)}
-                  onBlur={() => setHoverRank(null)}
-                  onClick={() => sg && tryMove(sg.from as Square, sg.to as Square, sg.promotion)}
-                  title={sg ? "Click to play this move" : undefined}
-                >
-                  <i className="swatch" style={{ background: sg ? sg.tier.color : "var(--line)" }} />
-                  <span className="tname">Option {i + 1}<small>{sg ? `${sg.tier.label} chance` : "—"}</small></span>
-                  <span className="tmove">{sg ? <>{san(sg)} <b>{Math.round(sg.pct)}%</b></> : <small>{analysing && !over ? "…" : "—"}</small>}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        <p className="hint">Hover to highlight an arrow, click to play it. Options are ranked by the mover's chance of winning (win + half of draw).</p>
+        <section className="panel-block">
+          <h2>Suggested moves</h2>
+          <ul className="tiers">
+            {Array.from({ length: OPTION_COUNT }, (_, i) => {
+              const sg = suggestions.find((x) => x.rank === i + 1);
+              const playable = !!sg && !over;
+              return (
+                <li key={i}>
+                  <button
+                    className="tier"
+                    disabled={!playable}
+                    onMouseEnter={() => sg && setHoverRank(sg.rank)}
+                    onMouseLeave={() => setHoverRank(null)}
+                    onFocus={() => sg && setHoverRank(sg.rank)}
+                    onBlur={() => setHoverRank(null)}
+                    onClick={() => sg && tryMove(sg.from as Square, sg.to as Square, sg.promotion)}
+                    title={sg ? "Click to play this move" : undefined}
+                  >
+                    <span
+                      className="badge"
+                      style={sg ? { background: sg.tier.color, color: sg.tier.textColor } : undefined}
+                    >
+                      {sg ? `${Math.round(sg.pct)}%` : "–"}
+                    </span>
+                    <span className="tmove">{sg ? san(sg) : <small>{analysing && !over ? "Thinking…" : "—"}</small>}</span>
+                    <span className="tname">Option {i + 1}<small>{sg ? `${sg.tier.label} chance` : ""}</small></span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="hint">Hover a move to highlight its arrow, click to play it. Ranked by the mover's chance of winning (win + half of draw).</p>
+        </section>
+
+        <section className="panel-block moves-block">
+          <h2>Moves</h2>
+          <MoveList moves={sans} />
+        </section>
+
+        <footer className="controls">
+          <button className="ctl" onClick={() => setFlipped((f) => !f)} aria-pressed={flipped} title={`${flipped ? "White" : "Black"} at the bottom`}>
+            <Icon name="flip" /><span>Flip</span>
+          </button>
+          <button className="ctl" onClick={undo} disabled={!history.length}>
+            <Icon name="undo" /><span>Undo</span>
+          </button>
+          <button className="ctl primary" onClick={newGame}>
+            <Icon name="plus" /><span>New game</span>
+          </button>
+        </footer>
       </aside>
     </main>
   );

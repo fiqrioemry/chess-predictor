@@ -9,6 +9,7 @@ import ProtectedRoute from "@/routes/ProtectedRoute";
 import PermissionRoute from "@/routes/PermissionRoute";
 import LoginPage from "@/pages/LoginPage";
 import BoardPage from "@/pages/BoardPage";
+import AppLayout from "@/components/AppLayout";
 
 function AppRoutes() {
   useBootstrapAuth();
@@ -21,7 +22,9 @@ function AppRoutes() {
 
       <Route element={<ProtectedRoute />}>
         <Route element={<PermissionRoute permission={PERMISSIONS.PREDICTION_USE} />}>
-          <Route path={ROUTES.HOME} element={<BoardPage />} />
+          <Route element={<AppLayout />}>
+            <Route path={ROUTES.HOME} element={<BoardPage />} />
+          </Route>
         </Route>
       </Route>
 
