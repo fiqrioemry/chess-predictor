@@ -1,0 +1,34 @@
+import type { Color, PieceSymbol } from "chess.js";
+import { Piece } from "@/components/Piece";
+
+interface Props {
+  color: Color;
+  name: string;
+  /** Pieces of the opponent this player has captured. */
+  captured: PieceSymbol[];
+  /** Material points this player leads by (<= 0 shows nothing). */
+  lead: number;
+  active: boolean;
+}
+
+/** Name strip above/below the board: avatar, captured pieces, material lead, side to move. */
+export function PlayerBar({ color, name, captured, lead, active }: Props) {
+  const opponent: Color = color === "w" ? "b" : "w";
+  return (
+    <div className={`player ${active ? "active" : ""}`}>
+      <span className={`avatar ${color}`} aria-hidden>
+        <Piece color={color} type="k" />
+      </span>
+      <div className="player-info">
+        <strong>{name}</strong>
+        <span className="captured" aria-label={`${captured.length} captured`}>
+          {captured.map((t, i) => (
+            <Piece key={i} color={opponent} type={t} className="mini" />
+          ))}
+          {lead > 0 && <b className="lead">+{lead}</b>}
+        </span>
+      </div>
+      {active && <span className="turn-pill">To move</span>}
+    </div>
+  );
+}

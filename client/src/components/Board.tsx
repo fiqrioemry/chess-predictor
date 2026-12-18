@@ -1,10 +1,7 @@
 import type { Chess, Square } from "chess.js";
+import { Piece } from "@/components/Piece";
 import type { Rank, Suggestion } from "../engine/suggestions";
 
-const GLYPH: Record<string, string> = {
-  wp: "♙", wn: "♘", wb: "♗", wr: "♖", wq: "♕", wk: "♔",
-  bp: "♟", bn: "♞", bb: "♝", br: "♜", bq: "♛", bk: "♚",
-};
 const FILES = "abcdefgh";
 
 interface Props {
@@ -83,6 +80,7 @@ export function Board({ game, selected, targets, lastMove, moveKey, animate, onS
             (sq === lastMove?.from || sq === lastMove?.to) && "last",
             sq === checkSq && "check",
             (mine || isTarget) && "live",
+            isTarget && "target",
           ].filter(Boolean).join(" ");
 
           // Slide the piece that just moved from its previous square.
@@ -108,15 +106,15 @@ export function Board({ game, selected, targets, lastMove, moveKey, animate, onS
               {dc === 0 && <span className="coord rank">{8 - r}</span>}
               {dr === 7 && <span className="coord file">{FILES[c]}</span>}
               {piece && (
-                <span
+                <Piece
                   key={slide ? `m${moveKey}` : "p"}
-                  className={`pc ${piece.color}${slide ? " slide" : ""}`}
+                  color={piece.color}
+                  type={piece.type}
+                  className={slide ? "slide" : undefined}
                   style={slide}
                   draggable={mine}
                   onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; if (sq !== selected) onSquare(sq); }}
-                >
-                  {GLYPH[piece.color + piece.type]}
-                </span>
+                />
               )}
               {isTarget && <span className={piece ? "ring" : "dot"} />}
             </div>
