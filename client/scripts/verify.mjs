@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import { Chess } from "chess.js";
 import { parseInfo, predict } from "../src/engine/prediction.ts";
-import { pickSuggestions } from "../src/engine/suggestions.ts";
+import { BLUNDER_MIN_LOSS, EXCELLENT_MAX_LOSS, MISS_MIN_BEST, MOVE_CLASSES, pickSuggestions } from "../src/engine/suggestions.ts";
 
 const require = createRequire(import.meta.url);
 let failures = 0;
@@ -95,7 +95,7 @@ check("Engine usable after stop", !!r5.info);
 // 8. Draw detection by chess.js
 check("chess.js detects insufficient material draw", new Chess("8/8/8/4k3/8/8/8/4K3 w - - 0 1").isDraw());
 
-// 9. MultiPV: one line per legal move, all legal per chess.js, tiers respect their ranges
+// 9. MultiPV: one line per legal move, all legal per chess.js, each suggestion is rated by its loss vs the best
 {
   const pos = new Chess("r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2P1PN2/PP1NBPPP/R2Q1RK1 w - - 0 9");
   const n = pos.moves().length;
@@ -113,26 +113,43 @@ check("chess.js detects insufficient material draw", new Chess("8/8/8/4k3/8/8/8/
   const legalLan = new Set(pos.moves({ verbose: true }).map((m) => m.lan));
   check("every MultiPV first move is legal per chess.js", arr.every((l) => legalLan.has(l.pv[0])));
   const picks = pickSuggestions(arr);
-  const sorted = arr.map((l) => l.pv[0]).length;
-  const desc = picks.every((s, i) => i === 0 || picks[i - 1].pct >= s.pct);
-  const inTier = picks.every((s) => (s.tier.id === "low" ? s.pct <= 30 : s.tier.id === "medium" ? s.pct > 30 && s.pct <= 65 : s.pct > 65));
-  check("three options, ranked by win chance, colour band matches", sorted >= 3 && picks.length === 3 && desc && inTier && picks.map((s) => s.rank).join() === "1,2,3",
-    picks.map((s) => `#${s.rank} ${s.from}${s.to}@${s.pct.toFixed(0)}%(${s.tier.id})`).join(" "));
+  const order = MOVE_CLASSES.map((c) => c.id);
+  const ids = picks.map((s) => s.kind.id);
+  const inOrder = ids.every((id, i) => i === 0 || order.indexOf(ids[i - 1]) < order.indexOf(id)) && new Set(ids).size === ids.length;
+  const bestPct = picks[0]?.pct ?? 0;
+  const rated = picks.every((s) => {
+    const loss = bestPct - s.pct;
+    if (Math.abs(loss - s.loss) > 1e-9) return false;
+    if (s.kind.id === "best") return loss === 0;
+    if (s.kind.id === "excellent") return loss <= EXCELLENT_MAX_LOSS;
+    if (s.kind.id === "miss") return bestPct >= MISS_MIN_BEST && loss > EXCELLENT_MAX_LOSS && loss <= BLUNDER_MIN_LOSS;
+    return loss > BLUNDER_MIN_LOSS;
+  });
+  check("best is always offered and first; classes unique and in display order, rated by loss vs best",
+    picks[0]?.kind.id === "best" && inOrder && rated && picks.length <= 4,
+    picks.map((s) => `${s.kind.id} ${s.from}${s.to} -${s.loss.toFixed(0)}`).join(" | "));
   const legal2 = picks.every((s) => legalLan.has(s.from + s.to + (s.promotion ?? "")));
   check("every option is a legal move", legal2);
 }
 
-// 10. Options and colour bands (synthetic lines; wdl with no draws => expected score == win share)
+// 10. Classification (synthetic lines; wdl with no draws => expected score == win share)
 {
   const mk = (pct, mv) => ({ multipv: 1, depth: 1, score: { kind: "cp", value: 0 }, wdl: { win: pct * 10, draw: 0, loss: 1000 - pct * 10 }, pv: [mv] });
-  const t = (pcts) => pickSuggestions(pcts.map(([p, m]) => mk(p, m))).map((s) => `${s.rank}:${s.tier.id}:${s.from}${s.to}`).join(",");
-  check("always three options when there are 3+ moves, best first", t([[20, "a2a3"], [28, "b2b3"], [50, "c2c3"], [60, "d2d3"], [80, "e2e3"], [95, "f2f3"]]) === "1:high:f2f3,2:high:e2e3,3:medium:d2d3");
-  check("lost position still gets three options (all low)", t([[3, "a2a3"], [1, "b2b3"], [2, "c2c3"], [0.5, "d2d3"]]) === "1:low:a2a3,2:low:c2c3,3:low:b2b3");
-  check("fewer than three legal moves gives fewer options", t([[40, "a2a3"], [10, "b2b3"]]) === "1:medium:a2a3,2:low:b2b3");
-  check("30% is low; 30.1% is medium", t([[30, "a2a3"]]) === "1:low:a2a3" && t([[30.1, "a2a3"]]) === "1:medium:a2a3");
-  check("65% is medium; 65.1% and 100% are high", t([[65, "a2a3"]]) === "1:medium:a2a3" && t([[65.1, "a2a3"]]) === "1:high:a2a3" && t([[100, "a2a3"]]) === "1:high:a2a3");
-  check("promotions to one square count once, best piece kept", t([[90, "e7e8q"], [40, "e7e8n"], [30, "e7e8r"], [20, "a2a3"]]) === "1:high:e7e8,2:low:a2a3");
-  check("mate for mover counts as high", pickSuggestions([{ multipv: 1, depth: 1, score: { kind: "mate", value: 1 }, pv: ["h5f7"] }])[0]?.tier.id === "high");
+  const t = (pcts) => pickSuggestions(pcts.map(([p, m]) => mk(p, m))).map((s) => `${s.kind.id}:${s.from}${s.to}`).join(",");
+  check("winning position offers all four, in order best, excellent, blunder, miss",
+    t([[90, "a2a3"], [88, "b2b3"], [75, "c2c3"], [30, "d2d3"], [10, "e2e3"]]) === "best:a2a3,excellent:b2b3,blunder:d2d3,miss:c2c3");
+  check("equal position has no miss (nothing winning to miss); mid-loss moves get no class",
+    t([[52, "a2a3"], [51, "b2b3"], [45, "c2c3"], [20, "d2d3"]]) === "best:a2a3,excellent:b2b3,blunder:d2d3");
+  check("a lost position still offers best and excellent, never a blunder",
+    t([[3, "a2a3"], [1, "b2b3"], [2, "c2c3"], [0.5, "d2d3"]]) === "best:a2a3,excellent:c2c3");
+  check("a single legal move is just best", t([[50, "a2a3"]]) === "best:a2a3");
+  check("two equal moves: second is excellent", t([[50, "a2a3"], [50, "b2b3"]]) === "best:a2a3,excellent:b2b3");
+  check("excellent boundary: loss 5 is excellent, 5.1 is not", t([[60, "a2a3"], [55, "b2b3"]]) === "best:a2a3,excellent:b2b3" && t([[60, "a2a3"], [54.9, "b2b3"]]) === "best:a2a3,miss:b2b3");
+  check("miss/blunder boundary: loss 20 is a miss, 20.1 a blunder", t([[80, "a2a3"], [60, "b2b3"]]) === "best:a2a3,miss:b2b3" && t([[80, "a2a3"], [59.9, "b2b3"]]) === "best:a2a3,blunder:b2b3");
+  check("miss needs a winning best move (59.9 no, 60 yes)", t([[59.9, "a2a3"], [50, "b2b3"]]) === "best:a2a3" && t([[60, "a2a3"], [50, "b2b3"]]) === "best:a2a3,miss:b2b3");
+  check("promotions to one square count once, best piece kept", t([[90, "e7e8q"], [40, "e7e8n"], [30, "e7e8r"], [20, "a2a3"]]) === "best:e7e8,blunder:a2a3");
+  check("no lines gives no suggestions", pickSuggestions([]).length === 0);
+  check("mate for mover is best", pickSuggestions([{ multipv: 1, depth: 1, score: { kind: "mate", value: 1 }, pv: ["h5f7"] }])[0]?.kind.id === "best");
 }
 
 engine.terminate?.();

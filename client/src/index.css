@@ -177,7 +177,7 @@ h1, h2, h3, p { margin: 0; }
 .tier:hover:not(:disabled), .tier:focus-visible { background: var(--hover); }
 .tier:active:not(:disabled) { transform: scale(.99); }
 .tier:disabled { cursor: default; opacity: .65; }
-.badge { padding: 7px 0; border-radius: 4px; background: var(--raised); color: var(--soft); text-align: center; font-size: .9rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.badge { padding: 7px 0; border-radius: 4px; background: var(--raised); color: var(--soft); text-align: center; font-size: 1rem; line-height: 1.2; font-weight: 800; }
 .tmove { font-size: 1.1rem; font-weight: 800; } .tmove small { font-size: .85rem; font-weight: 400; color: var(--muted); }
 .tname { display: flex; flex-direction: column; align-items: flex-end; font-size: .8rem; font-weight: 700; color: var(--soft); line-height: 1.25; }
 .tname small { font-weight: 400; color: var(--muted); }

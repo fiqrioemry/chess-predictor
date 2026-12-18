@@ -16,20 +16,20 @@ chess.js move → `game.fen()` → `position fen …` / `go depth N movetime T` 
 `predict()` (flipped to White's perspective) → UI. A new position stops the running search and ignores its late output.
 
 ## Suggested moves
-Stockfish runs with `MultiPV` = number of legal moves, so every move gets its own score. Each move's
-expected score (win + draw/2, mover's view) is its chance of winning. The three best moves are offered as
-Option 1–3 (highest chance first) and drawn as arrows; two promotions to one square count once. With fewer
-than three legal moves you get fewer options.
+Stockfish runs with `MultiPV` = number of legal moves, so every move gets its own score. A move's win chance is
+its expected score (win + draw/2, mover's view); its **loss** is how many points of win chance it gives up
+compared with the best move. One move per class is offered and drawn as an arrow (two promotions to one square
+count once):
 
-An option's colour shows its own chance band:
-
-| Band | Range | Colour |
+| Class | Rule | Colour |
 | --- | --- | --- |
-| Low | ≤30% | red |
-| Medium | >30–65% | orange |
-| High | >65–100% | green |
+| Best | the highest win chance | green |
+| Excellent | best of the rest within 5 points of the best | light green |
+| Blunder | best of the rest losing more than 20 points ("the tempting one") | red |
+| Miss | loses 5–20 points, only when the best move offers at least 60% (a win was available to miss) | salmon |
 
-The low band has no floor, so a lost position still shows its best defences. Bands: `src/engine/suggestions.ts`.
+A class with no matching move is shown as "None in this position", so you get 1–4 options; an equal position
+usually has no Miss, and a lost one no Blunder. Classes and thresholds: `src/engine/suggestions.ts`.
 More lines per search means a shallower depth in the same time, so the default time limit is 2.5 s.
 
 ## Board orientation

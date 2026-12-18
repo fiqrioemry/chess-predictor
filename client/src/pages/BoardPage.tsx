@@ -9,7 +9,7 @@ import { PlayerBar } from "@/components/PlayerBar";
 import { PromotionPicker } from "@/components/PromotionPicker";
 import { predict, type Prediction } from "@/engine/prediction";
 import { StockfishEngine, type AnalysisUpdate } from "@/engine/stockfish";
-import { OPTION_COUNT, pickSuggestions, type Rank } from "@/engine/suggestions";
+import { MOVE_CLASSES, pickSuggestions, type MoveClassId } from "@/engine/suggestions";
 import { material } from "@/utils/material";
 
 const DEPTH = 14;
@@ -55,7 +55,7 @@ export default function BoardPage() {
   const [selected, setSelected] = useState<Square | null>(null);
   const [promo, setPromo] = useState<{ from: Square; to: Square } | null>(null);
   const [animate, setAnimate] = useState(false);
-  const [hoverRank, setHoverRank] = useState<Rank | null>(null);
+  const [hoverKind, setHoverKind] = useState<MoveClassId | null>(null);
   const [flipped, setFlipped] = useState(false);
   const [resultClosed, setResultClosed] = useState(false);
   const [engineState, setEngineState] = useState<EngineState>("loading");
@@ -106,7 +106,7 @@ export default function BoardPage() {
   };
 
   const changed = (withAnimation: boolean) => {
-    setAnimate(withAnimation); setSelected(null); setPromo(null); setUpdate(null); setHoverRank(null); setResultClosed(false);
+    setAnimate(withAnimation); setSelected(null); setPromo(null); setUpdate(null); setHoverKind(null); setResultClosed(false);
     setVersion((v) => v + 1);
   };
 
@@ -177,7 +177,7 @@ export default function BoardPage() {
           <Board
             game={game} selected={selected} targets={targets} lastMove={last}
             moveKey={history.length} animate={animate} onSquare={onSquare}
-            suggestions={suggestions} activeRank={hoverRank} flipped={flipped}
+            suggestions={suggestions} activeKind={hoverKind} flipped={flipped}
           />
           {promo && (
             <PromotionPicker
@@ -232,35 +232,37 @@ export default function BoardPage() {
         <section className="panel-block">
           <h2>Suggested moves</h2>
           <ul className="tiers">
-            {Array.from({ length: OPTION_COUNT }, (_, i) => {
-              const sg = suggestions.find((x) => x.rank === i + 1);
+            {MOVE_CLASSES.map((kind) => {
+              const sg = suggestions.find((x) => x.kind.id === kind.id);
               const playable = !!sg && !over;
+              const waiting = analysing && !over;
               return (
-                <li key={i}>
+                <li key={kind.id}>
                   <button
                     className="tier"
                     disabled={!playable}
-                    onMouseEnter={() => sg && setHoverRank(sg.rank)}
-                    onMouseLeave={() => setHoverRank(null)}
-                    onFocus={() => sg && setHoverRank(sg.rank)}
-                    onBlur={() => setHoverRank(null)}
+                    onMouseEnter={() => sg && setHoverKind(kind.id)}
+                    onMouseLeave={() => setHoverKind(null)}
+                    onFocus={() => sg && setHoverKind(kind.id)}
+                    onBlur={() => setHoverKind(null)}
                     onClick={() => sg && tryMove(sg.from as Square, sg.to as Square, sg.promotion)}
-                    title={sg ? "Click to play this move" : undefined}
+                    title={sg ? `${kind.label}: click to play this move` : undefined}
                   >
                     <span
                       className="badge"
-                      style={sg ? { background: sg.tier.color, color: sg.tier.textColor } : undefined}
+                      aria-hidden
+                      style={sg ? { background: kind.color, color: kind.textColor } : undefined}
                     >
-                      {sg ? `${Math.round(sg.pct)}%` : "–"}
+                      {kind.symbol}
                     </span>
-                    <span className="tmove">{sg ? san(sg) : <small>{analysing && !over ? "Thinking…" : "—"}</small>}</span>
-                    <span className="tname">Option {i + 1}<small>{sg ? `${sg.tier.label} chance` : ""}</small></span>
+                    <span className="tmove">{sg ? san(sg) : <small>{waiting ? "Thinking…" : "—"}</small>}</span>
+                    <span className="tname">{kind.label}<small>{sg ? kind.hint : waiting ? "" : "None in this position"}</small></span>
                   </button>
                 </li>
               );
             })}
           </ul>
-          <p className="hint">Hover a move to highlight its arrow, click to play it. Ranked by the mover's chance of winning (win + half of draw).</p>
+          <p className="hint">Hover a move to highlight its arrow, click to play it. Moves are rated by how much win chance they give up compared with the best move.</p>
         </section>
 
         <section className="panel-block moves-block">

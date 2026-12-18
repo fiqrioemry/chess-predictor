@@ -17,7 +17,7 @@ Core domain separation:
 Rules / Position   = chess.js. The single source of truth for legal moves, FEN/PGN, check, mate and draw detection.
 Analysis           = Stockfish WASM in a Web Worker, spoken to over UCI (src/engine/stockfish.ts).
 Prediction         = engine score / WDL converted to 3 probabilities (src/engine/prediction.ts).
-Suggestions        = the 3 moves with the highest chance of winning, ranked, coloured by chance band (src/engine/suggestions.ts).
+Suggestions        = up to 4 moves, one per class (Best / Excellent / Blunder / Miss), rated by win chance lost vs the best move (src/engine/suggestions.ts).
 Board UI           = rendering and input only (src/components/Board.tsx).
 Server / Account   = auth and anything persisted. Lives in ../server, reached over the REST API.
 ```
@@ -289,7 +289,7 @@ Use React Hook Form + Zod (`zodResolver`) for all forms; `LoginPage.tsx` is the 
 3. The engine speaks from the side to move; `predict()` flips to White's perspective. Do not flip again in the UI.
 4. Clean up the Web Worker on unmount.
 5. Keep the `lite-single` build unless asked otherwise: the full build is ~94 MB and needs COOP/COEP headers. If the engine files change, update both `scripts/copy-engine.mjs` and `src/engine/stockfish.ts`.
-6. Suggestions are the top `OPTION_COUNT` (3) moves by expected score, ranked 1–3. Colour bands (low ≤30%, medium >30–65%, high >65–100%) are defined once in `src/engine/suggestions.ts` and only colour a move; the UI reads `TIERS` / `tierFor` and does not redefine thresholds or re-rank.
+6. Suggestions are one move per class, in `MOVE_CLASSES` order: Best (top move), Excellent (loss ≤ `EXCELLENT_MAX_LOSS` = 5), Blunder (loss > `BLUNDER_MIN_LOSS` = 20) and Miss (loss between the two, only when the best move offers ≥ `MISS_MIN_BEST` = 60% so there was a win to miss). Loss is in win-chance points (expected score, win + draw/2) versus the best move. A class with no matching move is absent, so there are 1–4 suggestions. Classes, colours, symbols and thresholds are defined once in `src/engine/suggestions.ts`; the UI reads `MOVE_CLASSES` and does not redefine thresholds, re-rank, or show percentages.
 7. Board orientation (`flipped`) is display-only state in the page and a prop of `Board`. Never touch the chess.js position, the FEN or the engine for it; any new overlay must map squares through the board's orientation (see `corner()` in `Board.tsx`).
 8. Run `make verify` after touching anything under `src/engine/` or `scripts/`.
 

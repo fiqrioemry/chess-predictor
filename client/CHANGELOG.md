@@ -25,3 +25,14 @@ git commit -m"redesign UI/UX to follow the chess.com dark theme"
 - Headline now reads "<Side> wins" or "Game drawn" once the game is over instead of "is favoured"
 - LoginPage restyled: dark card, brand mark, icons in the inputs, show/hide password toggle, large green "Log In" button; ForbiddenPage and index.html (title, theme-color) updated to match
 - Update CLAUDE.md (folder structure, styling notes); no change to src/engine/, the auth flow or the API calls
+
+Update ke-2
+git commit -m"replace the 3 percentage options with 4 move classes: best, excellent, blunder, miss"
+
+- suggestions.ts: replace TIERS/OPTION_COUNT/Rank (low/medium/high chance bands, top 3 by win %) with MOVE_CLASSES; pickSuggestions now returns one move per class, rated by win-chance points lost versus the best move
+- Rules: Best = top move; Excellent = within 5 points of the best; Blunder = loses more than 20 points; Miss = loses 5-20 points, only when the best move offers at least 60% (something to miss). Thresholds are exported constants (EXCELLENT_MAX_LOSS, MISS_MIN_BEST, BLUNDER_MIN_LOSS)
+- A class with no matching move is absent, so 1-4 suggestions are shown; empty slots read "None in this position"
+- Panel: four rows in the order Best, Excellent, Blunder, Miss with a coloured symbol badge, the SAN move and the class label plus a one-line hint; percentages are no longer shown in the suggestions
+- Board: arrows are coloured per class and carry the class symbol instead of a percentage; hovering a row still dims the other arrows (activeRank -> activeKind)
+- verify.mjs: replace the colour-band checks with class checks, including the 5 / 20 / 60 boundaries, equal and lost positions, promotions and mate
+- Update README.md and CLAUDE.md (domain rule 6) to describe the new classes
