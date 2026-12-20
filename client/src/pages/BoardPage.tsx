@@ -9,7 +9,8 @@ import { PlayerBar } from "@/components/PlayerBar";
 import { PromotionPicker } from "@/components/PromotionPicker";
 import { predict, type Prediction } from "@/engine/prediction";
 import { StockfishEngine, type AnalysisUpdate } from "@/engine/stockfish";
-import { MOVE_CLASSES, pickSuggestions, type MoveClassId } from "@/engine/suggestions";
+import { loadBook, type Book } from "@/engine/book";
+import { pickSuggestions, type MoveClassId } from "@/engine/suggestions";
 import { material } from "@/utils/material";
 
 const DEPTH = 14;
@@ -18,6 +19,7 @@ const MOVETIME_MS = 2500;
 const MIN_SUGGESTION_DEPTH = 8;
 
 type EngineState = "loading" | "ready" | "error";
+const NO_BOOK: ReadonlyMap<string, string> = new Map();
 
 function gameOverPrediction(g: Chess): Prediction | null {
   if (g.isCheckmate()) {
@@ -60,6 +62,7 @@ export default function BoardPage() {
   const [resultClosed, setResultClosed] = useState(false);
   const [engineState, setEngineState] = useState<EngineState>("loading");
   const [rawUpdate, setUpdate] = useState<AnalysisUpdate | null>(null);
+  const [book, setBook] = useState<Book | null>(null);
   const engineRef = useRef<StockfishEngine | null>(null);
 
   useEffect(() => {
@@ -67,6 +70,13 @@ export default function BoardPage() {
     engineRef.current = engine;
     engine.whenReady().then(() => setEngineState("ready"), () => setEngineState("error"));
     return () => engine.terminate();
+  }, []);
+
+  // The opening book loads in the background; until then (or if it fails) there are simply no Book moves.
+  useEffect(() => {
+    let off = false;
+    loadBook().then((b) => !off && setBook(b), (e) => console.warn("opening book unavailable", e));
+    return () => { off = true; };
   }, []);
 
   const fen = game.fen();
@@ -97,9 +107,10 @@ export default function BoardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [update, version]);
 
+  const bookMoves = useMemo(() => (book ? book.movesFor(fen) : NO_BOOK), [book, fen]);
   const suggestions = useMemo(
-    () => (over || !update || (update.depth < MIN_SUGGESTION_DEPTH && !update.done) ? [] : pickSuggestions(update.lines)),
-    [update, over],
+    () => (over || !update || (update.depth < MIN_SUGGESTION_DEPTH && !update.done) ? [] : pickSuggestions(update.lines, bookMoves)),
+    [update, over, bookMoves],
   );
   const san = (s: { from: string; to: string; promotion?: string }) => {
     try { return new Chess(fen).move({ from: s.from, to: s.to, promotion: s.promotion }).san; } catch { return `${s.from}${s.to}`; }
@@ -134,6 +145,13 @@ export default function BoardPage() {
   const turn = game.turn();
 
   const analysing = !over && engineState === "ready" && (!update || !update.done);
+  const noSuggestionText = over
+    ? "Game over"
+    : engineState === "error"
+      ? "Engine unavailable"
+      : engineState === "loading"
+        ? "Loading engine…"
+        : "Thinking…";
   const bars: [string, number, string][] = prediction
     ? [["w", prediction.white, "White"], ["d", prediction.draw, "Draw"], ["b", prediction.black, "Black"]]
     : [];
@@ -232,37 +250,40 @@ export default function BoardPage() {
         <section className="panel-block">
           <h2>Suggested moves</h2>
           <ul className="tiers">
-            {MOVE_CLASSES.map((kind) => {
-              const sg = suggestions.find((x) => x.kind.id === kind.id);
-              const playable = !!sg && !over;
-              const waiting = analysing && !over;
-              return (
-                <li key={kind.id}>
-                  <button
-                    className="tier"
-                    disabled={!playable}
-                    onMouseEnter={() => sg && setHoverKind(kind.id)}
-                    onMouseLeave={() => setHoverKind(null)}
-                    onFocus={() => sg && setHoverKind(kind.id)}
-                    onBlur={() => setHoverKind(null)}
-                    onClick={() => sg && tryMove(sg.from as Square, sg.to as Square, sg.promotion)}
-                    title={sg ? `${kind.label}: click to play this move` : undefined}
-                  >
-                    <span
-                      className="badge"
-                      aria-hidden
-                      style={sg ? { background: kind.color, color: kind.textColor } : undefined}
+            {suggestions.length === 0 ? (
+              <li>
+                <div className="tier idle" role="status">
+                  <span className="badge" aria-hidden>…</span>
+                  <span className="tmove"><small>{noSuggestionText}</small></span>
+                </div>
+              </li>
+            ) : (
+              suggestions.map((sg) => {
+                const { kind } = sg;
+                return (
+                  <li key={kind.id}>
+                    <button
+                      className="tier"
+                      disabled={over}
+                      onMouseEnter={() => setHoverKind(kind.id)}
+                      onMouseLeave={() => setHoverKind(null)}
+                      onFocus={() => setHoverKind(kind.id)}
+                      onBlur={() => setHoverKind(null)}
+                      onClick={() => tryMove(sg.from as Square, sg.to as Square, sg.promotion)}
+                      title={`${kind.label}${sg.opening ? ` · ${sg.opening}` : ""}: click to play this move`}
                     >
-                      {kind.symbol}
-                    </span>
-                    <span className="tmove">{sg ? san(sg) : <small>{waiting ? "Thinking…" : "—"}</small>}</span>
-                    <span className="tname">{kind.label}<small>{sg ? kind.hint : waiting ? "" : "None in this position"}</small></span>
-                  </button>
-                </li>
-              );
-            })}
+                      <span className="badge" aria-hidden style={{ background: kind.color, color: kind.textColor }}>
+                        {kind.symbol}
+                      </span>
+                      <span className="tmove">{san(sg)}</span>
+                      <span className="tname">{kind.label}<small>{sg.opening ?? kind.hint}</small></span>
+                    </button>
+                  </li>
+                );
+              })
+            )}
           </ul>
-          <p className="hint">Hover a move to highlight its arrow, click to play it. Moves are rated by how much win chance they give up compared with the best move.</p>
+          <p className="hint">Hover a move to highlight its arrow, click to play it. Book moves are opening theory; the others are rated by how much win chance they give up compared with the best move.</p>
         </section>
 
         <section className="panel-block moves-block">
