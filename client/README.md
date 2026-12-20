@@ -18,19 +18,26 @@ chess.js move → `game.fen()` → `position fen …` / `go depth N movetime T` 
 ## Suggested moves
 Stockfish runs with `MultiPV` = number of legal moves, so every move gets its own score. A move's win chance is
 its expected score (win + draw/2, mover's view); its **loss** is how many points of win chance it gives up
-compared with the best move. One move per class is offered and drawn as an arrow (two promotions to one square
-count once):
+compared with the best move overall. At most one move per class is offered and drawn as an arrow (two promotions
+to one square count once):
 
 | Class | Rule | Colour |
 | --- | --- | --- |
-| Best | the highest win chance | green |
-| Excellent | best of the rest within 5 points of the best | light green |
-| Blunder | best of the rest losing more than 20 points ("the tempting one") | red |
+| Book | the strongest move that is opening theory; shows the opening's name | brown |
+| Great | the best move overall, if it is not theory and beats the runner-up by 10+ points (the critical / only good move) | blue |
+| Excellent | best remaining move within 5 points of the best | light green |
 | Miss | loses 5–20 points, only when the best move offers at least 60% (a win was available to miss) | salmon |
 
-A class with no matching move is shown as "None in this position", so you get 1–4 options; an equal position
-usually has no Miss, and a lost one no Blunder. Classes and thresholds: `src/engine/suggestions.ts`.
+Theory moves are only ever offered as Book. A class with no matching move is not shown, so you get 0–4 rows: in
+the start position every move is theory, so only the Book move appears; far out of book you usually get a single
+Excellent (or Great) move. Blunders are never suggested. Classes and thresholds: `src/engine/suggestions.ts`.
 More lines per search means a shallower depth in the same time, so the default time limit is 2.5 s.
+
+### Opening book
+`src/engine/book.data.json` holds ~3,900 named lines (5,579 positions, 8,192 moves) from
+[lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0 / public domain). Positions are
+keyed by board, side to move, castling and en passant, so transpositions match. The file is ~600 kB (100 kB gzipped)
+and is loaded on demand as its own chunk. Regenerate it with `bun run build-book` (needs network).
 
 ## Board orientation
 The **Flip** button puts Black at the bottom (and back). It only changes how the board is drawn: coordinates,
@@ -41,6 +48,7 @@ arrows and the move animation follow it, the position is untouched, and the choi
 bun install        # also copies the engine into public/engine (postinstall)
 bun run dev
 bun run build
-bun run verify     # headless check: UCI, chess.js, FEN→Stockfish, prediction, stop
+bun run verify     # headless check: UCI, chess.js, FEN→Stockfish, prediction, stop, book, suggestion classes
+bun run build-book # regenerate the opening book (network)
 ```
 License note: the Stockfish package is GPL-3.0.

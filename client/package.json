@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "copy-engine": "node scripts/copy-engine.mjs",
     "postinstall": "node scripts/copy-engine.mjs",
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "build-book": "node scripts/build-book.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.22",

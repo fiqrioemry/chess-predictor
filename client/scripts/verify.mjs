@@ -3,7 +3,9 @@
 import { createRequire } from "node:module";
 import { Chess } from "chess.js";
 import { parseInfo, predict } from "../src/engine/prediction.ts";
-import { BLUNDER_MIN_LOSS, EXCELLENT_MAX_LOSS, MISS_MIN_BEST, MOVE_CLASSES, pickSuggestions } from "../src/engine/suggestions.ts";
+import { readFileSync } from "node:fs";
+import { createBook } from "../src/engine/book.ts";
+import { EXCELLENT_MAX_LOSS, GREAT_MIN_GAP, MISS_MAX_LOSS, MISS_MIN_BEST, MOVE_CLASSES, pickSuggestions } from "../src/engine/suggestions.ts";
 
 const require = createRequire(import.meta.url);
 let failures = 0;
@@ -95,9 +97,9 @@ check("Engine usable after stop", !!r5.info);
 // 8. Draw detection by chess.js
 check("chess.js detects insufficient material draw", new Chess("8/8/8/4k3/8/8/8/4K3 w - - 0 1").isDraw());
 
-// 9. MultiPV: one line per legal move, all legal per chess.js, each suggestion is rated by its loss vs the best
-{
-  const pos = new Chess("r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2P1PN2/PP1NBPPP/R2Q1RK1 w - - 0 9");
+// 9. MultiPV + opening book on real engine output
+const book = createBook(JSON.parse(readFileSync(new URL("../src/engine/book.data.json", import.meta.url), "utf8")));
+async function multipv(pos, go) {
   const n = pos.moves().length;
   const lines = new Map();
   const fn = (l) => { const i = parseInfo(l); if (i) lines.set(i.multipv ?? 1, { multipv: i.multipv ?? 1, depth: i.depth, score: i.score, wdl: i.wdl, pv: i.pv ?? [] }); };
@@ -105,51 +107,78 @@ check("chess.js detects insufficient material draw", new Chess("8/8/8/4k3/8/8/8/
   send(`setoption name MultiPV value ${n}`);
   p = waitFor((l) => l === "readyok"); send("isready"); await p;
   const done = waitFor((l) => l.startsWith("bestmove"));
-  send(`position fen ${pos.fen()}`); send("go depth 8 movetime 3000"); await done;
+  send(`position fen ${pos.fen()}`); send(`go ${go}`); await done;
   listeners.delete(fn);
   send("setoption name MultiPV value 1");
-  const arr = [...lines.values()];
-  check("MultiPV returns one line per legal move", arr.length === n, `${arr.length}/${n}`);
-  const legalLan = new Set(pos.moves({ verbose: true }).map((m) => m.lan));
-  check("every MultiPV first move is legal per chess.js", arr.every((l) => legalLan.has(l.pv[0])));
-  const picks = pickSuggestions(arr);
-  const order = MOVE_CLASSES.map((c) => c.id);
+  return [...lines.values()];
+}
+const order = MOVE_CLASSES.map((c) => c.id);
+function rulesHold(picks, bookMoves) {
   const ids = picks.map((s) => s.kind.id);
   const inOrder = ids.every((id, i) => i === 0 || order.indexOf(ids[i - 1]) < order.indexOf(id)) && new Set(ids).size === ids.length;
-  const bestPct = picks[0]?.pct ?? 0;
-  const rated = picks.every((s) => {
-    const loss = bestPct - s.pct;
-    if (Math.abs(loss - s.loss) > 1e-9) return false;
-    if (s.kind.id === "best") return loss === 0;
-    if (s.kind.id === "excellent") return loss <= EXCELLENT_MAX_LOSS;
-    if (s.kind.id === "miss") return bestPct >= MISS_MIN_BEST && loss > EXCELLENT_MAX_LOSS && loss <= BLUNDER_MIN_LOSS;
-    return loss > BLUNDER_MIN_LOSS;
+  const top = Math.max(...picks.map((s) => s.pct - s.loss)); // loss is measured against the best move overall
+  return inOrder && picks.every((s) => {
+    if (Math.abs(top - s.pct - s.loss) > 1e-9) return false;
+    const isBook = bookMoves.has(s.from + s.to);
+    if (s.kind.id === "book") return isBook && !!s.opening;
+    if (isBook) return false; // theory moves are only ever offered as Book
+    if (s.kind.id === "excellent") return s.loss <= EXCELLENT_MAX_LOSS;
+    if (s.kind.id === "miss") return top >= MISS_MIN_BEST && s.loss > EXCELLENT_MAX_LOSS && s.loss <= MISS_MAX_LOSS;
+    return s.kind.id === "great" && s.loss === 0;
   });
-  check("best is always offered and first; classes unique and in display order, rated by loss vs best",
-    picks[0]?.kind.id === "best" && inOrder && rated && picks.length <= 4,
-    picks.map((s) => `${s.kind.id} ${s.from}${s.to} -${s.loss.toFixed(0)}`).join(" | "));
-  const legal2 = picks.every((s) => legalLan.has(s.from + s.to + (s.promotion ?? "")));
-  check("every option is a legal move", legal2);
+}
+{
+  const start = new Chess();
+  const startBook = book.movesFor(start.fen());
+  check("book knows the 20 first moves of the start position, named", startBook.size === 20 && startBook.get("e2e4") === "King's Pawn Game", `${startBook.size} moves, e4 = ${startBook.get("e2e4")}`);
+  const afterE4E5 = new Chess(); afterE4E5.move("e4"); afterE4E5.move("e5"); afterE4E5.move("Nf3");
+  check("book follows a line (1.e4 e5 2.Nf3 -> Nc6 is theory)", book.movesFor(afterE4E5.fen()).has("b8c6"));
+  const viaTransposition = new Chess(); for (const m of ["d4", "Nf6", "c4", "e6", "Nc3", "Bb4"]) viaTransposition.move(m);
+  const other = new Chess(); for (const m of ["c4", "e6", "d4", "Nf6", "Nc3", "Bb4"]) other.move(m);
+  check("transpositions reach the same book entry", viaTransposition.fen().split(" ").slice(0, 4).join(" ") === other.fen().split(" ").slice(0, 4).join(" ") && book.movesFor(viaTransposition.fen()).size === book.movesFor(other.fen()).size && book.movesFor(other.fen()).size > 0);
+  const deep = new Chess("r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2P1PN2/PP1NBPPP/R2Q1RK1 w - - 0 9");
+  check("a middlegame position is out of book", book.movesFor(deep.fen()).size === 0);
+
+  const lines = await multipv(start, "depth 8 movetime 3000");
+  check("MultiPV returns one line per legal move", lines.length === start.moves().length, `${lines.length}/${start.moves().length}`);
+  const legalLan = new Set(start.moves({ verbose: true }).map((m) => m.lan));
+  check("every MultiPV first move is legal per chess.js", lines.every((l) => legalLan.has(l.pv[0])));
+  const picks = pickSuggestions(lines, startBook);
+  check("start position: a Book move is offered, first, with its opening; the rules hold", picks[0]?.kind.id === "book" && rulesHold(picks, startBook) && picks.every((s) => legalLan.has(s.from + s.to + (s.promotion ?? ""))),
+    picks.map((s) => `${s.kind.id} ${s.from}${s.to}${s.opening ? ` (${s.opening})` : ` -${s.loss.toFixed(0)}`}`).join(" | "));
+
+  const mid = await multipv(deep, "depth 8 movetime 3000");
+  const midPicks = pickSuggestions(mid, book.movesFor(deep.fen()));
+  check("out of book: no Book move, at least one class, the rules hold", midPicks.length >= 1 && midPicks.every((s) => s.kind.id !== "book") && rulesHold(midPicks, new Map()),
+    midPicks.map((s) => `${s.kind.id} ${s.from}${s.to} -${s.loss.toFixed(0)}`).join(" | "));
 }
 
 // 10. Classification (synthetic lines; wdl with no draws => expected score == win share)
 {
   const mk = (pct, mv) => ({ multipv: 1, depth: 1, score: { kind: "cp", value: 0 }, wdl: { win: pct * 10, draw: 0, loss: 1000 - pct * 10 }, pv: [mv] });
-  const t = (pcts) => pickSuggestions(pcts.map(([p, m]) => mk(p, m))).map((s) => `${s.kind.id}:${s.from}${s.to}`).join(",");
-  check("winning position offers all four, in order best, excellent, blunder, miss",
-    t([[90, "a2a3"], [88, "b2b3"], [75, "c2c3"], [30, "d2d3"], [10, "e2e3"]]) === "best:a2a3,excellent:b2b3,blunder:d2d3,miss:c2c3");
-  check("equal position has no miss (nothing winning to miss); mid-loss moves get no class",
-    t([[52, "a2a3"], [51, "b2b3"], [45, "c2c3"], [20, "d2d3"]]) === "best:a2a3,excellent:b2b3,blunder:d2d3");
-  check("a lost position still offers best and excellent, never a blunder",
-    t([[3, "a2a3"], [1, "b2b3"], [2, "c2c3"], [0.5, "d2d3"]]) === "best:a2a3,excellent:c2c3");
-  check("a single legal move is just best", t([[50, "a2a3"]]) === "best:a2a3");
-  check("two equal moves: second is excellent", t([[50, "a2a3"], [50, "b2b3"]]) === "best:a2a3,excellent:b2b3");
-  check("excellent boundary: loss 5 is excellent, 5.1 is not", t([[60, "a2a3"], [55, "b2b3"]]) === "best:a2a3,excellent:b2b3" && t([[60, "a2a3"], [54.9, "b2b3"]]) === "best:a2a3,miss:b2b3");
-  check("miss/blunder boundary: loss 20 is a miss, 20.1 a blunder", t([[80, "a2a3"], [60, "b2b3"]]) === "best:a2a3,miss:b2b3" && t([[80, "a2a3"], [59.9, "b2b3"]]) === "best:a2a3,blunder:b2b3");
-  check("miss needs a winning best move (59.9 no, 60 yes)", t([[59.9, "a2a3"], [50, "b2b3"]]) === "best:a2a3" && t([[60, "a2a3"], [50, "b2b3"]]) === "best:a2a3,miss:b2b3");
-  check("promotions to one square count once, best piece kept", t([[90, "e7e8q"], [40, "e7e8n"], [30, "e7e8r"], [20, "a2a3"]]) === "best:e7e8,blunder:a2a3");
+  const t = (pcts, theory = {}) => pickSuggestions(pcts.map(([p, m]) => mk(p, m)), new Map(Object.entries(theory))).map((s) => `${s.kind.id}:${s.from}${s.to}`).join(",");
+  check("quiet winning position: top move is excellent, a weaker one is a miss", t([[90, "a2a3"], [88, "b2b3"], [75, "c2c3"], [30, "d2d3"]]) === "excellent:a2a3,miss:c2c3");
+  check("a move that beats every alternative by 10+ is great (and the next is a miss)", t([[90, "a2a3"], [70, "b2b3"], [60, "c2c3"]]) === "great:a2a3,miss:b2b3");
+  check("great boundary: gap 10 is great, 9.9 is excellent", t([[80, "a2a3"], [70, "b2b3"]]) === "great:a2a3,miss:b2b3" && t([[80, "a2a3"], [70.1, "b2b3"]]) === "excellent:a2a3,miss:b2b3");
+  check("excellent boundary: loss 5 is excellent only (no miss), 5.1 is a miss", t([[60, "a2a3"], [55, "b2b3"]]) === "excellent:a2a3" && t([[60, "a2a3"], [54.9, "b2b3"]]) === "excellent:a2a3,miss:b2b3");
+  check("miss boundary: loss 20 is a miss, 20.1 is not offered", t([[80, "a2a3"], [60, "b2b3"]]) === "great:a2a3,miss:b2b3" && t([[80, "a2a3"], [59.9, "b2b3"]]) === "great:a2a3");
+  check("miss needs a winning best move (59.9 no, 60 yes)", t([[59.9, "a2a3"], [50, "b2b3"]]) === "excellent:a2a3" && t([[60, "a2a3"], [50, "b2b3"]]) === "great:a2a3,miss:b2b3");
+  check("lost position: just the best defence, as excellent", t([[3, "a2a3"], [1, "b2b3"], [2, "c2c3"], [0.5, "d2d3"]]) === "excellent:a2a3");
+  check("a forced (single) move is not great", t([[50, "a2a3"]]) === "excellent:a2a3");
+  check("no blunders are ever suggested", !pickSuggestions([mk(90, "a2a3"), mk(5, "b2b3")]).some((s) => s.loss > MISS_MAX_LOSS));
+  // book
+  check("only theory available -> only the Book move", t([[50, "a2a3"], [20, "b2b3"]], { a2a3: "Opening X" }) === "book:a2a3");
+  check("book move plus a near-best non-book move", t([[55, "a2a3"], [52, "b2b3"]], { b2b3: "Opening Y" }) === "book:b2b3,excellent:a2a3");
+  check("theory moves are never reused as excellent / great / miss", t([[60, "a2a3"], [59, "b2b3"], [58, "c2c3"]], { a2a3: "X", b2b3: "Y" }) === "book:a2a3,excellent:c2c3");
+  check("book move that is far from best does not hide a great move", t([[90, "a2a3"], [40, "b2b3"]], { b2b3: "Y" }) === "book:b2b3,great:a2a3");
+  check("with several theory moves the strongest is offered, with its opening", (() => {
+    const r = pickSuggestions([mk(50, "a2a3"), mk(52, "b2b3"), mk(51, "c2c3")], new Map([["a2a3", "A"], ["c2c3", "C"]]));
+    return r[0].kind.id === "book" && r[0].from + r[0].to === "c2c3" && r[0].opening === "C" && r[1]?.from + r[1]?.to === "b2b3";
+  })());
+  check("promotions to one square count once, best piece kept", t([[90, "e7e8q"], [40, "e7e8n"], [30, "e7e8r"], [20, "a2a3"]]) === "great:e7e8");
   check("no lines gives no suggestions", pickSuggestions([]).length === 0);
-  check("mate for mover is best", pickSuggestions([{ multipv: 1, depth: 1, score: { kind: "mate", value: 1 }, pv: ["h5f7"] }])[0]?.kind.id === "best");
+  check("mate for mover is great against weaker moves", pickSuggestions([{ multipv: 1, depth: 1, score: { kind: "mate", value: 1 }, pv: ["h5f7"] }, mk(10, "a2a3")])[0]?.kind.id === "great");
+  check("GREAT_MIN_GAP / EXCELLENT_MAX_LOSS / MISS_* constants are as documented", GREAT_MIN_GAP === 10 && EXCELLENT_MAX_LOSS === 5 && MISS_MIN_BEST === 60 && MISS_MAX_LOSS === 20);
 }
 
 engine.terminate?.();
