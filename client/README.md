@@ -39,6 +39,15 @@ More lines per search means a shallower depth in the same time, so the default t
 keyed by board, side to move, castling and en passant, so transpositions match. The file is ~600 kB (100 kB gzipped)
 and is loaded on demand as its own chunk. Regenerate it with `bun run build-book` (needs network).
 
+## Accuracy
+Each player bar shows an estimated **accuracy** for that side, updated after every move. A move is scored by the
+win chance it gave up: the engine's win chance (White's view, 0–100) in the position before the move minus the one
+after it, from the mover's side. Per move, `103.1668·e^(−0.04354·loss) − 3.1669 + 1`, clamped to 0–100 (the
+published Lichess curve); a side's figure is the mean of the volatility-weighted and the harmonic mean of its moves.
+chess.com's exact formula is not public, so this is an estimate, not their number. A position's eval only counts once
+its analysis is steady (depth ≥ 8 or finished), so a move made before that is left out until it is available; the bar
+shows "—" until a side has a scored move. Code: `src/engine/accuracy.ts`, `src/hooks/useAccuracy.ts`.
+
 ## Board orientation
 The **Flip** button puts Black at the bottom (and back). It only changes how the board is drawn: coordinates,
 arrows and the move animation follow it, the position is untouched, and the choice survives *New game*.
@@ -48,7 +57,7 @@ arrows and the move animation follow it, the position is untouched, and the choi
 bun install        # also copies the engine into public/engine (postinstall)
 bun run dev
 bun run build
-bun run verify     # headless check: UCI, chess.js, FEN→Stockfish, prediction, stop, book, suggestion classes
+bun run verify     # headless check: UCI, chess.js, FEN→Stockfish, prediction, stop, book, suggestion classes, accuracy
 bun run build-book # regenerate the opening book (network)
 ```
 License note: the Stockfish package is GPL-3.0.

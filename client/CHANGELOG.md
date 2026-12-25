@@ -47,3 +47,13 @@ git commit -m"suggestions: book, great, excellent and miss with an opening book;
 - Colours/symbols: Book brown "≡", Great blue "!", Excellent green "✓", Miss salmon "✕"
 - verify.mjs: add book checks (start position, line, transposition, out of book) and real-engine checks, and rewrite the synthetic checks for the new rules and their boundaries (36 checks pass)
 - Update README.md and CLAUDE.md (domain rule 6, folder structure, commands)
+
+Update ke-4
+git commit -m"show estimated accuracy for White and Black in the player bars after every move"
+
+- New src/engine/accuracy.ts (no React): moveAccuracy() turns the win-chance points a move gave up into 0-100 (Lichess curve, +1 uncertainty bonus); gameAccuracy() gives each side the mean of its volatility-weighted and harmonic mean of those; positionKey() keys evals by the first four FEN fields
+- New src/hooks/useAccuracy.ts: remembers White's win chance per position and scores every move from the eval before and after it (undo and transpositions reuse stored evals); a move missing either eval is skipped, so the figure fills in as the analysis arrives
+- BoardPage passes the win chance (white + draw/2) to the hook only when the analysis is steady (depth >= MIN_SUGGESTION_DEPTH, search done, or game over)
+- PlayerBar: new "Accuracy" figure (e.g. 87.3%, "—" until the side has a scored move) next to "To move"; it follows the board orientation because it lives in the bars. Tooltip says it is an estimate, not chess.com's own number
+- verify.mjs: add accuracy checks (curve, side flip, missing evals, boundaries) and a real-engine fool's mate game (White 27% vs Black 95%); all checks pass, make build passes, make lint unchanged at 19 pre-existing warnings
+- Update README.md and CLAUDE.md (domain separation, folder structure, domain rule 7)

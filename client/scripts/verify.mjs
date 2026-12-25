@@ -5,6 +5,7 @@ import { Chess } from "chess.js";
 import { parseInfo, predict } from "../src/engine/prediction.ts";
 import { readFileSync } from "node:fs";
 import { createBook } from "../src/engine/book.ts";
+import { gameAccuracy, moveAccuracy, positionKey } from "../src/engine/accuracy.ts";
 import { EXCELLENT_MAX_LOSS, GREAT_MIN_GAP, MISS_MAX_LOSS, MISS_MIN_BEST, MOVE_CLASSES, pickSuggestions } from "../src/engine/suggestions.ts";
 
 const require = createRequire(import.meta.url);
@@ -179,6 +180,57 @@ function rulesHold(picks, bookMoves) {
   check("no lines gives no suggestions", pickSuggestions([]).length === 0);
   check("mate for mover is great against weaker moves", pickSuggestions([{ multipv: 1, depth: 1, score: { kind: "mate", value: 1 }, pv: ["h5f7"] }, mk(10, "a2a3")])[0]?.kind.id === "great");
   check("GREAT_MIN_GAP / EXCELLENT_MAX_LOSS / MISS_* constants are as documented", GREAT_MIN_GAP === 10 && EXCELLENT_MAX_LOSS === 5 && MISS_MIN_BEST === 60 && MISS_MAX_LOSS === 20);
+}
+
+// 11. Accuracy (synthetic win chances, White's perspective, then a real game: fool's mate)
+{
+  const mv = (color, before, after) => ({ color, before, after });
+  const near = (a, b, eps = 1e-6) => a !== null && Math.abs(a - b) < eps;
+  check("move accuracy: no loss is 100, a gain is 100, more loss means less accuracy",
+    moveAccuracy(0) === 100 && moveAccuracy(-30) === 100 && moveAccuracy(5) > moveAccuracy(10) && moveAccuracy(10) > moveAccuracy(40) && moveAccuracy(100) >= 0 && moveAccuracy(100) < 5,
+    `0:${moveAccuracy(0)} 5:${moveAccuracy(5).toFixed(1)} 10:${moveAccuracy(10).toFixed(1)} 40:${moveAccuracy(40).toFixed(1)}`);
+  check("no moves, or no evals yet: accuracy is null for both sides", gameAccuracy([]).w === null && gameAccuracy([mv("w", undefined, 50)]).w === null);
+  const perfect = gameAccuracy([mv("w", 50, 50), mv("b", 50, 50), mv("w", 50, 52), mv("b", 52, 52)]);
+  check("moves that lose nothing give 100% to both sides", near(perfect.w, 100) && near(perfect.b, 100), `${perfect.w} / ${perfect.b}`);
+  // White blunders (50 -> 10, Black's reply keeps the 10); Black plays on perfectly.
+  const whiteBlunder = gameAccuracy([mv("w", 50, 10), mv("b", 10, 10)]);
+  check("a White blunder lowers White only", whiteBlunder.w < 30 && near(whiteBlunder.b, 100), `${whiteBlunder.w?.toFixed(1)} / ${whiteBlunder.b}`);
+  // Black blunders: White's win chance rises 50 -> 90, so Black loses 40 points; White's perspective is flipped for Black.
+  const blackBlunder = gameAccuracy([mv("w", 50, 50), mv("b", 50, 90)]);
+  check("a Black blunder lowers Black only (win chance is flipped for Black)", near(blackBlunder.w, 100) && blackBlunder.b < 30, `${blackBlunder.w} / ${blackBlunder.b?.toFixed(1)}`);
+  check("a side with only unanalysed moves stays null while the other is scored", (() => {
+    const r = gameAccuracy([mv("w", 50, 50), mv("b", 50, undefined)]);
+    return near(r.w, 100) && r.b === null;
+  })());
+  check("a mistake costs more than a small slip", gameAccuracy([mv("w", 50, 30)]).w < gameAccuracy([mv("w", 50, 45)]).w);
+  check("a long game with one mistake is below perfect but above a game of mistakes", (() => {
+    const clean = []; for (let i = 0; i < 20; i++) clean.push(mv(i % 2 ? "b" : "w", 50, 50));
+    const one = clean.map((m, i) => (i === 4 ? mv("w", 50, 20) : m));
+    const many = clean.map((m) => (m.color === "w" ? mv("w", 50, 35) : m));
+    const a = gameAccuracy(one).w, b = gameAccuracy(many).w;
+    return a < 100 && a > b && b > 0;
+  })());
+  check("positionKey ignores the move counters", positionKey("8/8/8/4k3/8/8/8/4K3 w - - 3 40") === positionKey("8/8/8/4k3/8/8/8/4K3 w - - 0 1"));
+
+  // Real engine: 1.f3 e5 2.g4?? Qh4# -- White's two moves are bad, Black's are good.
+  const game = new Chess();
+  const winWhite = async (pos) => {
+    if (pos.isCheckmate()) return pos.turn() === "w" ? 0 : 100;
+    const r = await search(pos.fen(), "depth 10");
+    const o = predict(r.info.score, pos.turn(), r.info.wdl);
+    return (o.white + o.draw / 2) * 100;
+  };
+  const played = [];
+  let before = await winWhite(game);
+  for (const san of ["f3", "e5", "g4", "Qh4#"]) {
+    const m = game.move(san);
+    const after = await winWhite(game);
+    played.push({ color: m.color, before, after });
+    before = after;
+  }
+  const fm = gameAccuracy(played);
+  check("fool's mate: White (f3, g4??) scores far below Black", fm.w !== null && fm.b !== null && fm.w < 60 && fm.b > fm.w + 20,
+    `White ${fm.w?.toFixed(1)}% / Black ${fm.b?.toFixed(1)}%  (win% ${played.map((p) => p.after.toFixed(0)).join(" > ")})`);
 }
 
 engine.terminate?.();

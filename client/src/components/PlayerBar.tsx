@@ -9,10 +9,12 @@ interface Props {
   /** Material points this player leads by (<= 0 shows nothing). */
   lead: number;
   active: boolean;
+  /** Estimated accuracy 0..100 of this side's moves so far; null until one of them has been analysed. */
+  accuracy: number | null;
 }
 
-/** Name strip above/below the board: avatar, captured pieces, material lead, side to move. */
-export function PlayerBar({ color, name, captured, lead, active }: Props) {
+/** Name strip above/below the board: avatar, captured pieces, material lead, accuracy, side to move. */
+export function PlayerBar({ color, name, captured, lead, active, accuracy }: Props) {
   const opponent: Color = color === "w" ? "b" : "w";
   return (
     <div className={`player ${active ? "active" : ""}`}>
@@ -28,6 +30,13 @@ export function PlayerBar({ color, name, captured, lead, active }: Props) {
           {lead > 0 && <b className="lead">+{lead}</b>}
         </span>
       </div>
+      <span
+        className="accuracy"
+        title="Estimated accuracy: how little win chance this side's moves gave up, judged by the engine. An estimate, not chess.com's own number."
+      >
+        <small>Accuracy</small>
+        <b>{accuracy === null ? "—" : `${accuracy.toFixed(1)}%`}</b>
+      </span>
       {active && <span className="turn-pill">To move</span>}
     </div>
   );
