@@ -7,6 +7,7 @@ import { Icon } from "@/components/Icon";
 import { MoveList } from "@/components/MoveList";
 import { PlayerBar } from "@/components/PlayerBar";
 import { PromotionPicker } from "@/components/PromotionPicker";
+import { useAccuracy } from "@/hooks/useAccuracy";
 import { predict, type Prediction } from "@/engine/prediction";
 import { StockfishEngine, type AnalysisUpdate } from "@/engine/stockfish";
 import { loadBook, type Book } from "@/engine/book";
@@ -141,6 +142,9 @@ export default function BoardPage() {
 
   const targets = selected ? game.moves({ square: selected, verbose: true }).map((m) => m.to) : [];
   const history = game.history({ verbose: true });
+  // White's win chance, handed to the accuracy tracker only once the analysis is steady (or the game is over).
+  const steady = over || (!!update && (update.done || update.depth >= MIN_SUGGESTION_DEPTH));
+  const accuracy = useAccuracy(history, fen, prediction && steady ? (prediction.white + prediction.draw / 2) * 100 : null);
   const last = history[history.length - 1];
   const turn = game.turn();
 
@@ -174,6 +178,7 @@ export default function BoardPage() {
       captured={mat.captured[color]}
       lead={color === "w" ? mat.diff : -mat.diff}
       active={!over && turn === color}
+      accuracy={accuracy[color]}
     />
   );
 
